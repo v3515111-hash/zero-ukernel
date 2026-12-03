@@ -70,7 +70,7 @@ static void advance_pmm_region(void) {
 
         uint64_t start = entry->base;
         if (start < 0x1000000ULL) {
-            start = 0x1000000ULL; // Держимся выше 16 МБ
+            start = 0x1000000ULL;
         }
         start = (start + (PAGE_SIZE - 1ULL)) & ~(PAGE_SIZE - 1ULL);
 
@@ -126,7 +126,7 @@ void map_page(uint64_t vaddr, uint64_t paddr, uint64_t hhdm) {
     for (int level = 0; level < 3; level++) {
         if (!(table[idx[level]] & 1ULL)) {
             uint64_t new_tbl_phys = alloc_phys_page(hhdm);
-            table[idx[level]] = new_tbl_phys | 0x3ULL; // Present + Writable
+            table[idx[level]] = new_tbl_phys | 0x3ULL;
         }
         table = (uint64_t *)((table[idx[level]] & ~0xFFFULL) + hhdm);
     }
@@ -157,7 +157,7 @@ typedef struct {
 } message_t;
 
 #define MAX_TASKS 8
-#define STACK_U64_COUNT 4096 // 4096 * 8 байт = 32 КБ на стек задачи
+#define STACK_U64_COUNT 4096
 
 typedef enum { READY, BLOCKED_RECV } state_t;
 
@@ -217,13 +217,16 @@ static void flush_input_to_task(int task_id, byte_ring_t *r, uint64_t cmd) {
     }
 }
 
-__attribute__((naked)) void switch_context(uint64_t *old_rsp, uint64_t new_rsp) {
+__attribute__((naked)) void switch_context(
+    __attribute__((unused)) uint64_t *old_rsp,
+    __attribute__((unused)) uint64_t new_rsp
+) {
     asm volatile (
-        "push %%rbp; push %%rbx; push %%r12; push %%r13; push %%r14; push %%r15\n\t"
-        "mov %%rsp, (%%rdi)\n\t"
-        "mov %%rsi, %%rsp\n\t"
-        "pop %%r15; pop %%r14; pop %%r13; pop %%r12; pop %%rbx; pop %%rbp\n\t"
-        "ret\n\t" ::: "memory"
+        "push %rbp; push %rbx; push %r12; push %r13; push %r14; push %r15\n\t"
+        "mov %rsp, (%rdi)\n\t"
+        "mov %rsi, %rsp\n\t"
+        "pop %r15; pop %r14; pop %r13; pop %r12; pop %rbx; pop %rbp\n\t"
+        "ret\n\t"
     );
 }
 
@@ -343,27 +346,27 @@ static uint8_t ps2_read_data(void) {
 void init_pic(void) {
     outb(0x20, 0x11); io_wait();
     outb(0xA0, 0x11); io_wait();
-    outb(0x21, 0x20); io_wait(); // IRQ 0..7 -> 0x20..0x27
-    outb(0xA1, 0x28); io_wait(); // IRQ 8..15 -> 0x28..0x2F
+    outb(0x21, 0x20); io_wait();
+    outb(0xA1, 0x28); io_wait();
     outb(0x21, 0x04); io_wait();
     outb(0xA1, 0x02); io_wait();
     outb(0x21, 0x01); io_wait();
     outb(0xA1, 0x01); io_wait();
 
-    outb(0x21, 0xF9); // Разрешаем IRQ 1 (клавиатура) и IRQ 2 (каскад PIC2)
-    outb(0xA1, 0xEF); // Разрешаем IRQ 12 (PS/2 мышь)
+    outb(0x21, 0xF9);
+    outb(0xA1, 0xEF);
 }
 
 void init_mouse_hw(void) {
-    ps2_write_cmd(0xA8); // Активируем второй порт PS/2 (мышь)
-    ps2_write_cmd(0x20); // Запрашиваем байт конфигурации контроллера 8042
-    uint8_t status = ps2_read_data() | 0x02; // Включаем генерацию IRQ 12
-    ps2_write_cmd(0x60); // Записываем байт конфигурации
+    ps2_write_cmd(0xA8);
+    ps2_write_cmd(0x20);
+    uint8_t status = ps2_read_data() | 0x02;
+    ps2_write_cmd(0x60);
     ps2_write_data(status);
 
-    ps2_write_cmd(0xD4);  // Следующий байт пойдёт мыши
-    ps2_write_data(0xF4); // Enable Data Reporting
-    (void)ps2_read_data(); // Подтверждение ACK (0xFA)
+    ps2_write_cmd(0xD4);
+    ps2_write_data(0xF4);
+    (void)ps2_read_data();
 }
 
 /* --- Таблица дескрипторов прерываний (IDT) --- */
@@ -381,42 +384,39 @@ struct idtr {
 
 static struct idt_entry idt[256];
 
-/* IRQ 1: Клавиатура */
 void keyboard_irq_handler_c(void) {
     uint8_t scancode = inb(0x60);
     ring_push(&kbd_ring, scancode);
     flush_input_to_task(2, &kbd_ring, 10);
-    outb(0x20, 0x20); // EOI Master PIC
+    outb(0x20, 0x20);
 }
 
 __attribute__((naked)) void isr_keyboard(void) {
     asm volatile (
-        "push %%rax; push %%rcx; push %%rdx; push %%rsi; push %%rdi; push %%r8; push %%r9; push %%r10; push %%r11\n\t"
+        "push %rax; push %rcx; push %rdx; push %rsi; push %rdi; push %r8; push %r9; push %r10; push %r11\n\t"
         "call keyboard_irq_handler_c\n\t"
-        "pop %%r11; pop %%r10; pop %%r9; pop %%r8; pop %%rdi; pop %%rsi; pop %%rdx; pop %%rcx; pop %%rax\n\t"
+        "pop %r11; pop %r10; pop %r9; pop %r8; pop %rdi; pop %rsi; pop %rdx; pop %rcx; pop %rax\n\t"
         "iretq\n\t"
     );
 }
 
-/* IRQ 12: Мышь */
 void mouse_irq_handler_c(void) {
     uint8_t data = inb(0x60);
     ring_push(&mouse_ring, data);
     flush_input_to_task(1, &mouse_ring, 11);
-    outb(0xA0, 0x20); // EOI Slave PIC
-    outb(0x20, 0x20); // EOI Master PIC
+    outb(0xA0, 0x20);
+    outb(0x20, 0x20);
 }
 
 __attribute__((naked)) void isr_mouse(void) {
     asm volatile (
-        "push %%rax; push %%rcx; push %%rdx; push %%rsi; push %%rdi; push %%r8; push %%r9; push %%r10; push %%r11\n\t"
+        "push %rax; push %rcx; push %rdx; push %rsi; push %rdi; push %r8; push %r9; push %r10; push %r11\n\t"
         "call mouse_irq_handler_c\n\t"
-        "pop %%r11; pop %%r10; pop %%r9; pop %%r8; pop %%rdi; pop %%rsi; pop %%rdx; pop %%rcx; pop %%rax\n\t"
+        "pop %r11; pop %r10; pop %r9; pop %r8; pop %rdi; pop %rsi; pop %rdx; pop %rcx; pop %rax\n\t"
         "iretq\n\t"
     );
 }
 
-/* Системные вызовы int 0x80: RAX = num, RDI = arg1, RSI = arg2 */
 void syscall_handler_c(uint64_t num, uint64_t arg1, uint64_t arg2) {
     if (num == 1) {
         ipc_recv((message_t *)arg1);
@@ -427,12 +427,12 @@ void syscall_handler_c(uint64_t num, uint64_t arg1, uint64_t arg2) {
 
 __attribute__((naked)) void isr_syscall(void) {
     asm volatile (
-        "push %%rcx; push %%rdx; push %%rsi; push %%rdi; push %%r8; push %%r9; push %%r10; push %%r11\n\t"
-        "mov %%rax, %%rdi\n\t"     // num -> 1-й аргумент (RDI)
-        "mov 32(%%rsp), %%rsi\n\t" // исходный RDI (arg1) -> 2-й аргумент (RSI)
-        "mov 40(%%rsp), %%rdx\n\t" // исходный RSI (arg2) -> 3-й аргумент (RDX)
+        "push %rcx; push %rdx; push %rsi; push %rdi; push %r8; push %r9; push %r10; push %r11\n\t"
+        "mov %rax, %rdi\n\t"
+        "mov 32(%rsp), %rsi\n\t"
+        "mov 40(%rsp), %rdx\n\t"
         "call syscall_handler_c\n\t"
-        "pop %%r11; pop %%r10; pop %%r9; pop %%r8; pop %%rdi; pop %%rsi; pop %%rdx; pop %%rcx\n\t"
+        "pop %r11; pop %r10; pop %r9; pop %r8; pop %rdi; pop %rsi; pop %rdx; pop %rcx\n\t"
         "iretq\n\t"
     );
 }
@@ -470,7 +470,7 @@ uint64_t load_elf_module(struct limine_file *mod, uint64_t hhdm) {
     Elf64_Phdr *phdr = (Elf64_Phdr *)((uint8_t *)mod->address + ehdr->e_phoff);
 
     for (uint16_t i = 0; i < ehdr->e_phnum; i++) {
-        if (phdr[i].p_type == 1) { // PT_LOAD
+        if (phdr[i].p_type == 1) {
             uint64_t vaddr_start = phdr[i].p_vaddr & ~(PAGE_SIZE - 1ULL);
             uint64_t vaddr_end   = (phdr[i].p_vaddr + phdr[i].p_memsz + PAGE_SIZE - 1ULL) & ~(PAGE_SIZE - 1ULL);
 
